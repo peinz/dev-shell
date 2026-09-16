@@ -5,26 +5,52 @@ import std::io::path;
 import std::io::file;
 import std::os;
 import std::collections::list;
-import libc;
 import nix_parser;
 import ts;
 
 extern fn CInt execvp(ZString file, ZString* argv);
 extern fn CInt system(ZString command);
 extern fn void* malloc(usz size);
-extern fn CInt stat(ZString path, libc::Stat* buf);
+extern fn CInt utimes(ZString path, void* times);
 extern fn CInt unlink(ZString path);
 
 struct DevShellConfig {
     String flake_content;
 }
 
-fn usz get_file_mtime(Path path) {
-    libc::Stat st;
-    if (stat((ZString)path.str_view(), &st) == 0) {
-        return (usz)st.st_mtime;
+fn void read_file_string(Path path, String* out, bool* found) {
+    *found = false;
+
+    if (!path::exists(path)) {
+        return;
     }
-    return 0;
+
+    File f = file::open(path.str_view(), "r")!!;
+    defer (void)f.close()!!;
+
+    usz file_size = 0;
+    if (try size = file::get_size(path.str_view())) {
+        file_size = size;
+    }
+
+    if (file_size == 0) {
+        *out = "";
+        *found = true;
+        return;
+    }
+
+    void* buffer_ptr = malloc(file_size + 1);
+    char[] buffer = (char[])buffer_ptr[:file_size + 1];
+    usz bytes_read = f.read(buffer[:file_size])!!;
+    buffer[bytes_read] = '\0';
+
+    *out = (String)buffer[:bytes_read];
+    *found = true;
+}
+
+fn void touch_file(Path path) {
+    // utimes with null sets atime/mtime to the current time
+    (void)utimes((ZString)path.str_view(), null);
 }
 
 fn bool is_project_folder(Path path) {
@@ -98,24 +124,12 @@ fn void extract_devshell_config(Path project_root, DevShellConfig* out_config, b
         return;
     }
 
-    File f = file::open(flake_path.str_view(), "r")!!;
-    defer (void)f.close()!!;
-
-    usz file_size = 0;
-    if (try size = file::get_size(flake_path.str_view())) {
-        file_size = size;
-    }
-
-    if (file_size == 0) {
+    String content = "";
+    bool content_found = false;
+    read_file_string(flake_path, &content, &content_found);
+    if (!content_found || content.len == 0) {
         return;
     }
-
-    void* buffer_ptr = malloc(file_size + 1);
-    char[] buffer = (char[])buffer_ptr[:file_size + 1];
-    usz bytes_read = f.read(buffer[:file_size])!!;
-    buffer[bytes_read] = '\0';
-
-    String content = (String)buffer[:bytes_read + 1];
 
     TsTree* tree = nix_parser::parse_ts_nix_tree(content);
     if (tree == null) {
@@ -197,19 +211,19 @@ fn void main() {
             Path ds_dir = project_root.tappend("/.dev-shell")!!;
 
             Path generated_flake = ds_dir.tappend("/flake.nix")!!;
-            bool needs_regeneration = false;
+            bool needs_regeneration = true;
 
-            if (path::exists(generated_flake)) {
-                Path original_flake_path = project_root.tappend("/flake.nix")!!;
-                usz original_mtime = get_file_mtime(original_flake_path);
-                usz generated_mtime = get_file_mtime(generated_flake);
+            String existing_content = "";
+            bool existing_found = false;
+            read_file_string(generated_flake, &existing_content, &existing_found);
 
-                if (original_mtime > generated_mtime) {
-                    io::printn("Original flake.nix is newer than generated, regenerating...");
-                    needs_regeneration = true;
+            if (existing_found) {
+                // Compare against the exact bytes generate_devshell_flake would write
+                String expected = config.flake_content.tconcat("\n");
+                if (existing_content == expected) {
+                    needs_regeneration = false;
+                    touch_file(generated_flake);
                 }
-            } else {
-                needs_regeneration = true;
             }
 
             if (needs_regeneration) {
