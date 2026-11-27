@@ -15,6 +15,8 @@
           inherit system;
         };
 
+        version = self.shortRev or "dirty";
+
         deps = with pkgs; [
           clang
           pkg-config
@@ -24,9 +26,9 @@
 
         dev-shell-bin = pkgs.stdenv.mkDerivation {
           pname = "dev-shell-bin";
-          version = "0.3.4";
+          inherit version;
           src = self;
-          nativeBuildInputs = [ pkgs.c3c pkgs.gcc ];
+          nativeBuildInputs = [ pkgs.c3c pkgs.gcc pkgs.makeWrapper ];
 
           buildPhase = ''
             # Populate submodule directories from flake inputs
@@ -50,6 +52,7 @@
             mkdir -p $out/bin
             cp build/dev-shell $out/bin/dev-shell
             chmod +x $out/bin/dev-shell
+            wrapProgram $out/bin/dev-shell --set DEVSHELL_VERSION "${version}"
           '';
         };
       in
@@ -57,7 +60,9 @@
         packages.default = dev-shell-bin;
         devShells.default = pkgs.mkShell {
           buildInputs = deps;
-          shellHook = '''';
+          shellHook = ''
+            export DEVSHELL_VERSION="${version}"
+          '';
         };
       }
     );

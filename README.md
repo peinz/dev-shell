@@ -18,6 +18,7 @@ This way, only the `.dev-shell/` directory is copied to the nix store - not your
 - **Automatic extraction**: Parses root `flake.nix` to extract `pkgs` and `deps` definitions using regex
 - **Subdirectory isolation**: Generates minimal flake in `.dev-shell/` for efficient nix store copying
 - **Auto-building**: Checks if `result/bin/dev-shell` exists, builds with `nix build .#dev-shell` if needed
+- **Version self-healing**: Requires the cached shell to match the launcher's git revision and rebuilds when it doesn't
 - **Command execution**: Supports `nix develop`-style `--command`/`-c` to run a command inside the shell environment
 - **Custom env vars**: Supports passing custom environment variables via the `env` parameter
 - **Git integration**: Automatically adds generated files to git for nix compatibility
@@ -90,6 +91,32 @@ dev-shell -c bash -c 'make build && ./run'
 ```
 
 The exit status of the command is returned by `dev-shell`.
+
+### Options
+
+```bash
+dev-shell --help
+dev-shell --ignore-version-check
+```
+
+- `-c`, `--command <cmd> [args...]`: run a command instead of an interactive shell.
+- `--ignore-version-check`: use the cached shell without checking its version.
+- `-h`, `--help`: show usage.
+
+### Version Check
+
+The generated shell is stamped with the git revision of dev-shell it was built from.
+On startup the launcher compares that revision with its own. If they differ, it updates
+only the `dev-shell` flake input and rebuilds the shell:
+
+```bash
+nix flake update dev-shell --flake path:.
+nix build path:.#dev-shell
+```
+
+The version must match exactly. If the project pins an older dev-shell, or the launcher
+itself is older than the cached shell, the launcher exits with an error. Fix the input or
+launcher manually, or pass `--ignore-version-check`.
 
 ### Custom Environment Variables
 

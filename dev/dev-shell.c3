@@ -4,6 +4,7 @@ import std::io;
 import std::io::path;
 import std::io::file;
 import std::os;
+import std::os::env;
 import std::collections::list;
 import nix_parser;
 import ts;
@@ -180,6 +181,57 @@ fn void generate_devshell_flake(Path project_root, DevShellConfig config) {
     (void)gf.close()!!;
 }
 
+fn String wrapper_version(Path wrapper_path) {
+    String content = "";
+    bool found = false;
+    read_file_string(wrapper_path, &content, &found);
+    if (!found) {
+        return "";
+    }
+
+    String marker = "# dev-shell-version: ";
+    usz start;
+    if (try idx = content.index_of(marker)) {
+        start = idx + marker.len;
+    } else {
+        return "";
+    }
+
+    DString version = dstring::temp();
+    usz end = start;
+    while (end < content.len && content[end] != '\n' && content[end] != '\r') {
+        version.append(content[end]);
+        end++;
+    }
+
+    return version.str_view();
+}
+
+fn void refresh_devshell_input(Path ds_dir) {
+    Path lock_path = ds_dir.tappend("/flake.lock")!!;
+    if (!path::exists(lock_path)) {
+        return;
+    }
+
+    (void)path::chdir(ds_dir)!!;
+    CInt status = system("nix flake update dev-shell --flake path:.");
+
+    if (status != 0) {
+        io::eprintn("Error: Failed to update the dev-shell input.");
+        io::eprintn("Fix the dev-shell input manually or rerun with --ignore-version-check.");
+        os::exit(1);
+    }
+}
+
+fn void print_help() {
+    io::printn("Usage: dev-shell [OPTIONS] [--command|-c COMMAND [ARGS...]]");
+    io::printn("");
+    io::printn("Options:");
+    io::printn("  -c, --command COMMAND [ARGS...]  Run COMMAND inside the dev-shell environment");
+    io::printn("      --ignore-version-check       Use the cached dev-shell without the version check");
+    io::printn("  -h, --help                       Show this help");
+}
+
 fn void build_devshell(Path ds_dir) {
     // Remove a stale result link so a failed build can never exec an old shell
     Path result_link = ds_dir.tappend("/result")!!;
@@ -197,9 +249,20 @@ fn void build_devshell(Path ds_dir) {
 }
 
 fn void main(String[] args) {
+    bool ignore_version_check = false;
     String[] command = {};
+
     for (usz i = 1; i < args.len; i++) {
-        if (args[i] == "--command" || args[i] == "-c") {
+        String arg = args[i];
+        if (arg == "--help" || arg == "-h") {
+            print_help();
+            os::exit(0);
+        }
+        if (arg == "--ignore-version-check") {
+            ignore_version_check = true;
+            continue;
+        }
+        if (arg == "--command" || arg == "-c") {
             if (i + 1 >= args.len) {
                 io::eprintn("Error: --command requires at least one argument");
                 os::exit(1);
@@ -207,8 +270,18 @@ fn void main(String[] args) {
             command = args[i + 1..];
             break;
         }
-        io::eprintfn("Error: unknown argument: %s", args[i]);
+        io::eprintfn("Error: unknown argument: %s", arg);
+        io::eprintn("Try 'dev-shell --help'.");
         os::exit(1);
+    }
+
+    String required_version = "";
+    if (try version = env::tget_var("DEVSHELL_VERSION")) {
+        required_version = version;
+    }
+    bool version_check_enabled = !ignore_version_check && required_version.len > 0;
+    if (!ignore_version_check && !version_check_enabled) {
+        io::eprintn("Warning: DEVSHELL_VERSION is not set; skipping dev-shell version check.");
     }
 
     Path original_cwd = path::tcwd()!!;
@@ -250,8 +323,33 @@ fn void main(String[] args) {
                 build_devshell(ds_dir);
             } else {
                 Path result_path = ds_dir.tappend("/result/bin/dev-shell")!!;
-                if (!path::exists(result_path)) {
+                bool result_exists = path::exists(result_path);
+                bool stale = false;
+                if (version_check_enabled && result_exists) {
+                    stale = wrapper_version(result_path) != required_version;
+                }
+                if (!result_exists || stale) {
+                    if (version_check_enabled) {
+                        if (stale) {
+                            io::printn("Cached dev-shell revision does not match; updating dev-shell input and rebuilding...");
+                        }
+                        refresh_devshell_input(ds_dir);
+                    }
                     build_devshell(ds_dir);
+                }
+            }
+
+            if (version_check_enabled) {
+                Path result_path = ds_dir.tappend("/result/bin/dev-shell")!!;
+                String actual_version = wrapper_version(result_path);
+                if (actual_version != required_version) {
+                    if (actual_version.len == 0) {
+                        io::eprintfn("Error: cached dev-shell has no version stamp (required '%s').", required_version);
+                    } else {
+                        io::eprintfn("Error: cached dev-shell revision '%s' does not match required '%s'.", actual_version, required_version);
+                    }
+                    io::eprintn("Update the dev-shell input or launcher, or rerun with --ignore-version-check.");
+                    os::exit(1);
                 }
             }
 

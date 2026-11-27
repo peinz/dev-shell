@@ -3,6 +3,8 @@
 
   outputs = { self }: {
     mkShell = { pkgs, deps, env ? {} }: let
+      version = self.shortRev or "dirty";
+
       pkgConfigPath = pkgs.lib.concatStringsSep ":" (
         pkgs.lib.concatMap (p: [
           "${p}/lib/pkgconfig"
@@ -15,6 +17,8 @@
 
       text = /* bash */ ''
         #!/usr/bin/env bash
+
+        # dev-shell-version: ${version}
 
         # base shell path
         shell=""
