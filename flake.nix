@@ -24,16 +24,22 @@
         fi
 
         # env name
-        if [ -n "''${1:-}" ];
-          then export NIX_DEVSHELL_ENV=''$1
-          else export NIX_DEVSHELL_ENV=dev-shell
+        if [ -n "''${1:-}" ]; then
+          export NIX_DEVSHELL_ENV=''$1
+        else
+          export NIX_DEVSHELL_ENV=dev-shell
         fi
 
         # env root
-        if [ -n "''${2:-}" ];
-          then export NIX_DEVSHELL_ROOT=''$2
-          else export NIX_DEVSHELL_ROOT=/
+        if [ -n "''${2:-}" ]; then
+          export NIX_DEVSHELL_ROOT=''$2
+        else
+          export NIX_DEVSHELL_ROOT=/
         fi
+
+        # drop the internal positional arguments (env name and env root)
+        if [ "''$#" -gt 0 ]; then shift; fi
+        if [ "''$#" -gt 0 ]; then shift; fi
 
         # setup env
         export PATH="${pkgs.lib.makeBinPath deps}:''$PATH"
@@ -43,7 +49,10 @@
         # custom env variables
         ${extraEnvExports}
 
-        # start shell
+        # start shell, or run the forwarded command
+        if [ "''$#" -gt 0 ]; then
+          exec "''$@"
+        fi
         exec ''$shell
       '';
     in pkgs.writeShellApplication {

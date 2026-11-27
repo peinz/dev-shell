@@ -196,7 +196,21 @@ fn void build_devshell(Path ds_dir) {
     }
 }
 
-fn void main() {
+fn void main(String[] args) {
+    String[] command = {};
+    for (usz i = 1; i < args.len; i++) {
+        if (args[i] == "--command" || args[i] == "-c") {
+            if (i + 1 >= args.len) {
+                io::eprintn("Error: --command requires at least one argument");
+                os::exit(1);
+            }
+            command = args[i + 1..];
+            break;
+        }
+        io::eprintfn("Error: unknown argument: %s", args[i]);
+        os::exit(1);
+    }
+
     Path original_cwd = path::tcwd()!!;
     Path project_root;
     bool found_flake = false;
@@ -241,26 +255,24 @@ fn void main() {
                 }
             }
 
-            String dir_name = project_root.basename();
-            if (dir_name.len == 0) {
-                dir_name = "/";
-            }
-
             Path exec_path = ds_dir.tappend("/result/bin/dev-shell")!!;
 
             ZString exec_path_z = (ZString)exec_path.str_view();
-            ZString dir_name_z = (ZString)dir_name;
 
             String project_path = get_path_project_string(project_root);
-            ZString[] args = {
-              exec_path_z,
-              project_path.zstr_copy(tmem),
-              project_root.str_view().zstr_copy(tmem),
-              null,
-            };
+
+            List{ZString} argv;
+            argv.tinit(command.len + 4);
+            argv.push(exec_path_z);
+            argv.push(project_path.zstr_copy(tmem));
+            argv.push(project_root.str_view().zstr_copy(tmem));
+            foreach (arg : command) {
+                argv.push(arg.zstr_copy(tmem));
+            }
+            argv.push(null);
 
             (void)path::chdir(original_cwd)!!;
-            execvp(exec_path_z, args);
+            execvp(exec_path_z, argv.entries);
 
             io::printn("Error: Failed to execute dev-shell");
             os::exit(1);

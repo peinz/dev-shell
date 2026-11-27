@@ -18,6 +18,7 @@ This way, only the `.dev-shell/` directory is copied to the nix store - not your
 - **Automatic extraction**: Parses root `flake.nix` to extract `pkgs` and `deps` definitions using regex
 - **Subdirectory isolation**: Generates minimal flake in `.dev-shell/` for efficient nix store copying
 - **Auto-building**: Checks if `result/bin/dev-shell` exists, builds with `nix build .#dev-shell` if needed
+- **Command execution**: Supports `nix develop`-style `--command`/`-c` to run a command inside the shell environment
 - **Custom env vars**: Supports passing custom environment variables via the `env` parameter
 - **Git integration**: Automatically adds generated files to git for nix compatibility
 
@@ -70,6 +71,25 @@ The dev-shell binary will:
 3. Generate `.dev-shell/flake.nix` with the extracted configuration
 4. Build the shell if not already built
 5. Execute the built shell
+
+### Running a Command
+
+To run a single command inside the environment without starting an interactive shell:
+
+```bash
+dev-shell --command <cmd> [args...]
+dev-shell -c <cmd> [args...]
+```
+
+This matches `nix develop --command`. The command is executed directly (not through a
+shell) in the directory where you invoked `dev-shell`, so shell syntax requires an
+explicit shell:
+
+```bash
+dev-shell -c bash -c 'make build && ./run'
+```
+
+The exit status of the command is returned by `dev-shell`.
 
 ### Custom Environment Variables
 
