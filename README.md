@@ -21,6 +21,7 @@ This way, only the `.dev-shell/` directory is copied to the nix store - not your
 - **Version self-healing**: Requires the cached shell to match the launcher's git revision and rebuilds when it doesn't
 - **Command execution**: Supports `nix develop`-style `--command`/`-c` to run a command inside the shell environment
 - **Custom env vars**: Supports passing custom environment variables via the `env` parameter
+- **Local path copying**: Relative path literals in the root `flake.nix` (e.g. `./nix/helper.nix`) are mirrored into `.dev-shell/`, so `callPackage`/`import` keep working in the extracted flake
 - **Git integration**: Automatically adds generated files to git for nix compatibility
 
 ## Usage
@@ -166,6 +167,12 @@ A new minimal flake is generated in `.dev-shell/`:
     );
 }
 ```
+
+Any relative path literals referenced by the extracted configuration (for
+example `pkgs.callPackage ./nix/helper.nix { }`) are copied to the same relative
+path under `.dev-shell/`. These copies are refreshed on every invocation, so
+editing a helper file triggers a rebuild. Absolute paths, `<...>` search paths,
+dynamic paths and paths escaping the project root are not copied.
 
 ### 4. Building and Entering
 

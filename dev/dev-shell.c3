@@ -17,6 +17,7 @@ extern fn CInt unlink(ZString path);
 
 struct DevShellConfig {
     String flake_content;
+    List{String} paths;
 }
 
 fn void read_file_string(Path path, String* out, bool* found) {
@@ -119,6 +120,7 @@ fn void find_flake_nix(Path* out_path, bool* found) {
 
 fn void extract_devshell_config(Path project_root, DevShellConfig* out_config, bool* found) {
     *found = false;
+    out_config.paths.init(tmem);
     Path flake_path = project_root.tappend("/flake.nix")!!;
 
     if (!path::exists(flake_path)) {
@@ -156,6 +158,7 @@ fn void extract_devshell_config(Path project_root, DevShellConfig* out_config, b
     }
 
     out_config.flake_content = nix_parser::serialize_code(ast);
+    nix_parser::collect_paths(ast, &out_config.paths);
 
     *found = true;
 }
@@ -248,6 +251,83 @@ fn void build_devshell(Path ds_dir) {
     }
 }
 
+fn String? relative_path_inside_project(String raw) {
+    if (!raw.len) return path::INVALID_PATH~;
+    if (raw[0] == '<' || raw[0] == '/') return path::INVALID_PATH~;
+    // Dynamic path expressions cannot be copied reliably.
+    if (raw.contains_char('$')) return path::INVALID_PATH~;
+
+    String rel = raw;
+    while (rel.starts_with("./")) {
+        rel = rel[2..];
+    }
+    if (!rel.len || rel == ".") return path::INVALID_PATH~;
+    if (rel == ".." || rel.starts_with("../") || rel.contains("/../") || rel.ends_with("/..")) {
+        return path::INVALID_PATH~;
+    }
+    return rel;
+}
+
+fn bool copy_file_if_changed(Path src, Path dst) {
+    String src_content = "";
+    bool src_found = false;
+    read_file_string(src, &src_content, &src_found);
+    if (!src_found) return false;
+
+    String dst_content = "";
+    bool dst_found = false;
+    read_file_string(dst, &dst_content, &dst_found);
+    if (dst_found && dst_content == src_content) return false;
+
+    Path? parent = dst.parent();
+    if (try p = parent) {
+        path::mkdir(p, true)!!;
+    }
+
+    File out = file::open(dst.str_view(), "wb")!!;
+    (void)out.write(src_content)!!;
+    (void)out.flush()!!;
+    (void)out.close()!!;
+    return true;
+}
+
+fn bool copy_path_if_changed(Path src, Path dst) {
+    if (file::is_dir(src.str_view())) {
+        (void)path::mkdir(dst, true)!!;
+        PathList? entries = path::ls(tmem, src);
+        if (catch entries) return false;
+        bool changed = false;
+        foreach (Path entry : entries) {
+            Path child_src = src.tappend(entry.str_view())!!;
+            Path child_dst = dst.tappend(entry.str_view())!!;
+            if (copy_path_if_changed(child_src, child_dst)) changed = true;
+        }
+        return changed;
+    }
+    if (!file::exists(src.str_view())) return false;
+    return copy_file_if_changed(src, dst);
+}
+
+// Mirror local path literals from the root flake into .dev-shell/ so the
+// extracted flake stays self-contained (e.g. `callPackage ./nix/helper.nix`).
+fn bool copy_local_paths(Path project_root, Path ds_dir, List{String}* paths) {
+    bool changed = false;
+    foreach (String raw : *paths) {
+        if (try rel = relative_path_inside_project(raw)) {
+            Path src = project_root.tappend(rel)!!;
+            if (!file::exists(src.str_view())) {
+                io::eprintfn("Warning: local path '%s' does not exist; not copying it", raw);
+                continue;
+            }
+            Path dst = ds_dir.tappend(rel)!!;
+            if (copy_path_if_changed(src, dst)) changed = true;
+        } else {
+            io::eprintfn("Warning: not copying local path '%s' (must be relative and inside the project)", raw);
+        }
+    }
+    return changed;
+}
+
 fn void main(String[] args) {
     bool ignore_version_check = false;
     String[] command = {};
@@ -290,12 +370,14 @@ fn void main(String[] args) {
     find_flake_nix(&project_root, &found_flake);
 
     if (found_flake) {
-        DevShellConfig config = { "" };
+        DevShellConfig config = { .flake_content = "", .paths = {} };
         bool config_found = false;
         extract_devshell_config(project_root, &config, &config_found);
 
         if (config_found) {
             Path ds_dir = project_root.tappend("/.dev-shell")!!;
+            (void)path::mkdir(ds_dir, true)!!;
+            bool paths_changed = copy_local_paths(project_root, ds_dir, &config.paths);
 
             Path generated_flake = ds_dir.tappend("/flake.nix")!!;
             bool needs_regeneration = true;
@@ -328,8 +410,8 @@ fn void main(String[] args) {
                 if (version_check_enabled && result_exists) {
                     stale = wrapper_version(result_path) != required_version;
                 }
-                if (!result_exists || stale) {
-                    if (version_check_enabled) {
+                if (!result_exists || stale || paths_changed) {
+                    if (version_check_enabled && (!result_exists || stale)) {
                         if (stale) {
                             io::printn("Cached dev-shell revision does not match; updating dev-shell input and rebuilding...");
                         }

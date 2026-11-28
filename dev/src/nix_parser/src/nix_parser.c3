@@ -1615,6 +1615,65 @@ fn bool string_in_list(List{String}* list, String str) {
   return false;
 }
 
+// [collect local path literals]
+
+fn void collect_paths(Expression* expr, List{String}* paths) {
+  if (!expr) return;
+
+  switch (expr.as_base_expression.type) {
+    case PATH:
+      if (!string_in_list(paths, expr.as_path_expression.value)) {
+        paths.push(expr.as_path_expression.value);
+      }
+    case SELECT:
+      collect_paths(expr.as_select_expression.expression, paths);
+    case APPLY:
+      collect_paths(expr.as_apply_expression.function, paths);
+      collect_paths(expr.as_apply_expression.argument, paths);
+    case FUNCTION:
+      collect_paths(expr.as_function_expression.body, paths);
+    case LET:
+      foreach (BindingExpression* binding : expr.as_let_expression.bindings) {
+        collect_paths(binding.expression, paths);
+      }
+      collect_paths(expr.as_let_expression.body, paths);
+    case ATTRSET:
+      foreach (BindingExpression* binding : expr.as_attrset_expression.bindings) {
+        collect_paths(binding.expression, paths);
+      }
+    case BINDING:
+      collect_paths(expr.as_binding_expression.expression, paths);
+    case LIST:
+      foreach (Expression* elem : expr.as_list_expression.elements) {
+        collect_paths(elem, paths);
+      }
+    case WITH:
+      collect_paths(expr.as_with_expression.expression, paths);
+      collect_paths(expr.as_with_expression.body, paths);
+    case BINARY:
+      collect_paths(expr.as_binary_expression.left, paths);
+      collect_paths(expr.as_binary_expression.right, paths);
+    case PAREN:
+      collect_paths(expr.as_paren_expression.expression, paths);
+    case IF:
+      collect_paths(expr.as_if_expression.condition, paths);
+      collect_paths(expr.as_if_expression.consequence, paths);
+      collect_paths(expr.as_if_expression.alternative, paths);
+    case UNARY:
+      collect_paths(expr.as_unary_expression.operand, paths);
+    case FORMALS:
+      foreach (FormalExpression* formal : expr.as_formals_expression.formals) {
+        collect_paths((Expression*)formal, paths);
+      }
+    case FORMAL:
+      if (expr.as_formal_expression.default_value) {
+        collect_paths(expr.as_formal_expression.default_value, paths);
+      }
+    default:
+      // Other types don't contain path literals
+  }
+}
+
 // Main function to remove unused let definitions
 fn void remove_unused_let_definitions(Expression* expr) {
   if (!expr) return;

@@ -124,6 +124,37 @@ fn void test_find_let_in_outputs_with_paren() @test {
   };
 }
 
+// collect_paths must find local path literals so dev-shell can copy them into
+// .dev-shell/ (e.g. `pkgs.callPackage ./nix/helper.nix { }`).
+fn void test_collect_paths() @test {
+  @pool() {
+    String source = `
+{
+  outputs = { self, nixpkgs, dev-shell }:
+    nixpkgs.lib.genAttrs [ "x86_64-linux" ] (system:
+      let
+        pkgs = import nixpkgs { inherit system; };
+        helper = pkgs.callPackage ./nix/helper.nix { };
+        deps = [ helper ];
+      in {
+        packages.dev-shell = dev-shell.mkShell { inherit pkgs deps; };
+      }
+    );
+}
+    `;
+    TsTree* tree = nix_parser::parse_ts_nix_tree(source);
+    defer ts::tree_delete(tree);
+    TsNode root = ts::tree_root_node(tree);
+    Expression* expr = nix_parser::tr_source(root, &source)!!;
+
+    List{String} paths;
+    paths.init(tmem);
+    nix_parser::collect_paths(expr, &paths);
+    test::@check(paths.size == 1);
+    test::eq(paths[0], "./nix/helper.nix");
+  };
+}
+
 // Regression: inherit with multiple names must serialize with space separators.
 // Previously `inherit pkgs deps;` serialized as `inherit pkgsdeps;`.
 fn void test_nix_tree_serialization_1() @test {
